@@ -36,6 +36,9 @@ struct PlannerView: View {
                         .padding(.vertical, 10)
                 }
             }
+            // Covers midnight, waking from sleep, reopening the menu bar
+            // panel, and a new reference place whose date differs.
+            .onChange(of: CivilDay(now, in: store.referenceZone), initial: true) { store.followToday() }
         }
         .background(.background)
     }

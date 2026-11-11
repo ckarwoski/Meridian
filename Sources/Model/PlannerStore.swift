@@ -32,6 +32,9 @@ final class PlannerStore {
     @ObservationIgnored private let defaults: UserDefaults
     @ObservationIgnored private var isFillingCoordinates = false
     @ObservationIgnored private var lastCoordinateFill: Date?
+    /// The reference place's date when the shown day was last checked
+    /// against the clock, so a day that was "today" can follow midnight.
+    @ObservationIgnored private var lastToday: CivilDay
     @ObservationIgnored private let lookUpCoordinates: @MainActor (Place) async -> (latitude: Double, longitude: Double)?
     @ObservationIgnored private let now: @MainActor () -> Date
     /// A failed lookup can't tell "offline" from "no such town", so retries
@@ -58,7 +61,9 @@ final class PlannerStore {
         let reference = initial.first { $0.id == storedReference } ?? initial[0]
         referenceID = reference.id
         order = defaults.string(forKey: Self.orderKey).flatMap(PlaceOrder.init(rawValue:)) ?? .westToEast
-        day = CivilDay(.now, in: reference.timeZone)
+        let today = CivilDay(now(), in: reference.timeZone)
+        day = today
+        lastToday = today
     }
 
     var reference: Place { place(id: referenceID) ?? places[0] }
@@ -96,6 +101,16 @@ final class PlannerStore {
 
     func showToday() { show(CivilDay(.now, in: referenceZone)) }
     func shift(days: Int) { show(day.adding(days: days)) }
+
+    /// Moves on to the new date when the date changes, if the planner was
+    /// showing today, so an app left running for days keeps showing today
+    /// and its NOW marker. A day the user browsed to is left alone. Call
+    /// whenever the reference place's date may have changed.
+    func followToday() {
+        let today = CivilDay(now(), in: referenceZone)
+        if day == lastToday && today != lastToday { show(today) }
+        lastToday = today
+    }
 
     // MARK: Places
 
