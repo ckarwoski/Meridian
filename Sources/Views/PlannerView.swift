@@ -8,6 +8,7 @@ struct PlannerView: View {
 
     @Environment(PlannerStore.self) private var store
     @Environment(\.openWindow) private var openWindow
+    @Environment(\.openSettings) private var openSettings
     @AppStorage(SettingsKey.use24Hour) private var use24Hour = Format.localePrefers24Hour
     @AppStorage(SettingsKey.lookaheadDays) private var lookaheadDays = 14
     @State private var isAdding = false
@@ -16,6 +17,8 @@ struct PlannerView: View {
         TimelineView(.everyMinute) { context in
             let now = context.date
             let slots = store.slots
+            let changes = clockChanges(now: now)
+            let hasClockChangeOnGrid = Timeline.hasClockChange(for: store.orderedPlaces, slots: slots)
             VStack(alignment: .leading, spacing: 0) {
                 header
                     .padding(.horizontal, 16)
@@ -24,8 +27,10 @@ struct PlannerView: View {
                 ScrollView {
                     VStack(alignment: .leading, spacing: 16) {
                         PlannerGrid(slots: slots, now: now, use24Hour: use24Hour)
-                        Legend()
-                        ClockChangeList(changes: clockChanges(now: now), slots: slots, use24Hour: use24Hour)
+                        Legend(showClockChange: hasClockChangeOnGrid)
+                        if !changes.isEmpty {
+                            ClockChangeList(changes: changes, use24Hour: use24Hour)
+                        }
                     }
                     .padding(16)
                 }
@@ -56,13 +61,15 @@ struct PlannerView: View {
     private var header: some View {
         HStack(spacing: 12) {
             HStack(spacing: 4) {
-                Button { store.shift(days: -1) } label: { Image(systemName: "chevron.left") }
-                    .help("Previous day (⌘←)")
+                Button("Previous Day", systemImage: "chevron.left") { store.shift(days: -1) }
+                    .labelStyle(.iconOnly)
+                    .help("Previous day (⌥⌘←)")
                 Button("Today") { store.showToday() }
                     .disabled(store.isShowingToday)
                     .help("Today (⌘T)")
-                Button { store.shift(days: 1) } label: { Image(systemName: "chevron.right") }
-                    .help("Next day (⌘→)")
+                Button("Next Day", systemImage: "chevron.right") { store.shift(days: 1) }
+                    .labelStyle(.iconOnly)
+                    .help("Next day (⌥⌘→)")
             }
             .buttonStyle(.bordered)
 
@@ -81,15 +88,6 @@ struct PlannerView: View {
 
             Spacer()
 
-            Picker("Flag clock changes within", selection: $lookaheadDays) {
-                Text("1 week").tag(7)
-                Text("2 weeks").tag(14)
-                Text("1 month").tag(31)
-                Text("3 months").tag(92)
-            }
-            .fixedSize()
-            .help("How far past the shown day to look for daylight-saving changes")
-
             Button { isAdding = true } label: { Label("Add Place", systemImage: "plus") }
                 .keyboardShortcut("n", modifiers: .command)
                 .help("Add a city or time zone (⌘N)")
@@ -99,13 +97,19 @@ struct PlannerView: View {
                 }
 
             if inMenuBar {
-                Button {
+                Button("Open in a Window", systemImage: "macwindow") {
                     openWindow(id: Self.windowID)
                     NSApp.activate()
-                } label: { Image(systemName: "macwindow") }
-                    .help("Open in a window")
-                SettingsLink { Image(systemName: "gearshape") }
-                    .help("Settings")
+                }
+                .labelStyle(.iconOnly)
+                .help("Open in a window")
+
+                Button("Settings", systemImage: "gearshape") {
+                    NSApp.activate()
+                    openSettings()
+                }
+                .labelStyle(.iconOnly)
+                .help("Settings (⌘,)")
             }
         }
     }
@@ -121,29 +125,33 @@ struct PlannerView: View {
 }
 
 private struct Legend: View {
+    let showClockChange: Bool
     @AppStorage(SettingsKey.showDaylight) private var showDaylight = true
 
     var body: some View {
-        HStack(spacing: 16) {
-            item(.working, "Working hours")
-            item(.shoulder, "Within 2h of working hours")
-            item(.night, "Outside")
-            HStack(spacing: 4) {
-                Rectangle().fill(.orange).frame(width: 2.5, height: 12)
-                Text("Clocks change (dashed: an hour is skipped)")
-            }
-            if showDaylight {
-                HStack(spacing: 4) {
-                    HStack(spacing: 0) {
-                        Daylight.night.fill
-                        Daylight.twilight.fill
-                        Daylight.day.fill
+        VStack(alignment: .leading, spacing: 6) {
+            HStack(spacing: 16) {
+                item(.working, "Working hours")
+                item(.shoulder, "Within 2h of working hours")
+                item(.night, "Outside")
+                if showClockChange {
+                    HStack(spacing: 4) {
+                        Rectangle().fill(.orange).frame(width: 2.5, height: 12)
+                        Text("Clocks change (dashed: an hour is skipped)")
                     }
-                    .frame(width: 18, height: 3)
-                    Text("Dark · twilight · daylight")
+                }
+                if showDaylight {
+                    HStack(spacing: 4) {
+                        HStack(spacing: 0) {
+                            Daylight.night.fill
+                            Daylight.twilight.fill
+                            Daylight.day.fill
+                        }
+                        .frame(width: 18, height: 3)
+                        Text("Dark · twilight · daylight")
+                    }
                 }
             }
-            Spacer()
             Text("Click a place to edit its working hours · click an hour to compare it")
                 .foregroundStyle(.tertiary)
         }

@@ -47,13 +47,13 @@ struct PlaceLabel: View {
         }
     }
 
-    /// "+6h · now 14:05", using the gap on the shown day (which may differ
-    /// from today's if the clocks change in between).
+    /// "+6h · now 14:05", using the offset/gap on the shown day (which may
+    /// differ from today's if the clocks change in between).
     private var statusLine: String {
         let zone = place.timeZone
         let current = "now " + Format.time(now, in: zone, use24Hour: use24Hour)
-        if isReference { return "\(Format.utcOffset(zone.secondsFromGMT(for: now))) · \(current)" }
         let onShownDay = store.day.noon(in: store.referenceZone)
+        if isReference { return "\(Format.utcOffset(zone.secondsFromGMT(for: onShownDay))) · \(current)" }
         let gap = zone.secondsFromGMT(for: onShownDay) - store.referenceZone.secondsFromGMT(for: onShownDay)
         return "\(Format.offset(gap)) · \(current)"
     }
@@ -64,6 +64,7 @@ private struct PlaceEditor: View {
 
     @Environment(PlannerStore.self) private var store
     @AppStorage(SettingsKey.use24Hour) private var use24Hour = Format.localePrefers24Hour
+    @State private var fallbackName = ""
 
     var body: some View {
         if let place = store.place(id: placeID) {
@@ -73,13 +74,20 @@ private struct PlaceEditor: View {
             Form {
                 Section {
                     TextField("Name", text: binding.name)
+                        .onSubmit { sanitizeName() }
                     TextField("Note", text: binding.note, prompt: Text("Who's here, e.g. Priya and Tom"))
                     LabeledContent("Location", value: place.detail)
                     LabeledContent("Time zone", value: place.timeZoneID)
                 }
-                Section("Working hours") {
+                Section {
                     Picker("Start", selection: binding.workStart) { halfHourOptions }
                     Picker("End", selection: binding.workEnd) { halfHourOptions }
+                } header: {
+                    Text("Working hours")
+                } footer: {
+                    Text(workingHoursSummary(start: place.workStart, end: place.workEnd))
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
                 }
                 Section {
                     HStack {
@@ -88,10 +96,12 @@ private struct PlaceEditor: View {
                             .help("Show the grid in this place's hours")
                         Spacer()
                         if store.order == .manual {
-                            Button { store.move(id: placeID, by: -1) } label: { Image(systemName: "arrow.up") }
+                            Button("Move Up", systemImage: "arrow.up") { store.move(id: placeID, by: -1) }
+                                .labelStyle(.iconOnly)
                                 .disabled(index == 0)
                                 .help("Move up")
-                            Button { store.move(id: placeID, by: 1) } label: { Image(systemName: "arrow.down") }
+                            Button("Move Down", systemImage: "arrow.down") { store.move(id: placeID, by: 1) }
+                                .labelStyle(.iconOnly)
                                 .disabled(index == ordered.count - 1)
                                 .help("Move down")
                         }
@@ -103,7 +113,37 @@ private struct PlaceEditor: View {
             .formStyle(.grouped)
             .frame(width: 360)
             .fixedSize(horizontal: false, vertical: true)
+            .onAppear {
+                if !place.name.trimmingCharacters(in: .whitespaces).isEmpty {
+                    fallbackName = place.name
+                }
+            }
+            .onDisappear { sanitizeName() }
         }
+    }
+
+    private func sanitizeName() {
+        guard var current = store.place(id: placeID) else { return }
+        let trimmed = current.name.trimmingCharacters(in: .whitespaces)
+        if trimmed.isEmpty {
+            current.name = fallbackName.isEmpty ? Place.cityName(of: current.timeZoneID) : fallbackName
+            store.update(current)
+        } else if trimmed != current.name {
+            current.name = trimmed
+            fallbackName = trimmed
+            store.update(current)
+        } else {
+            fallbackName = trimmed
+        }
+    }
+
+    private func workingHoursSummary(start: Int, end: Int) -> String {
+        if start == end { return "No working hours (always shown as outside)" }
+        let minutes = end > start ? end - start : (1440 - start) + end
+        let hours = minutes / 60
+        let rest = minutes % 60
+        let span = rest == 0 ? (hours == 1 ? "1 hour" : "\(hours) hours") : "\(hours)h \(rest)m"
+        return end < start ? "\(span) · overnight shift" : span
     }
 
     private var halfHourOptions: some View {

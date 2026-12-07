@@ -22,13 +22,14 @@ or later.
   the times into an invite. Esc clears it.
 - **Edit a place:** click its name to set working hours, add a note, make it the reference, or
   remove it. Places can be sorted west to east or arranged by hand.
-- **Change the day:** ⌘← / ⌘→ for a day, ⇧⌘← / ⇧⌘→ for a week, ⌘T for today, or the date picker.
+- **Change the day:** ⌥⌘← / ⌥⌘→ for a day, ⇧⌥⌘← / ⇧⌥⌘→ for a week, ⌘T for today, or the date picker.
 - **Clock changes:** an orange line marks a daylight-saving change on the grid (dashed when an
-  hour is skipped). Changes coming up within the chosen window (1 week to 3 months) are listed
-  under the grid. When an hour happens twice, both cells show their zone, e.g. `1:30a MDT` and
-  `1:30a MST`.
+  hour is skipped). When a change is coming up within the look-ahead window (configurable in
+  Settings, 1 week to 3 months), a banner appears under the grid—click a row to jump to that day.
+  Otherwise it stays out of the way. When an hour happens twice, both cells show their zone, e.g.
+  `1:30a MDT` and `1:30a MST`.
 - **Menu bar:** Meridian also lives in the menu bar for a quick look. Turn this off in
-  Settings (⌘,), along with 24-hour time and the daylight strip.
+  Settings (⌘,), along with 24-hour time, the daylight strip, and the clock-change warning window.
 
 ## Build
 

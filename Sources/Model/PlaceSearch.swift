@@ -9,11 +9,110 @@ import Observation
 final class PlaceSearch: NSObject, MKLocalSearchCompleterDelegate {
     private(set) var completions: [MKLocalSearchCompletion] = []
     private(set) var zoneMatches: [Place] = []
+    private(set) var isSearching = false
+    private(set) var hasSearched = false
     private(set) var failed = false
 
     @ObservationIgnored private let completer = MKLocalSearchCompleter()
     /// The trimmed query that `completions` must belong to.
     @ObservationIgnored private var currentQuery = ""
+    /// Cached time-zone search index so per-keystroke filtering stays instant.
+    private static let zoneIndexData: (entries: [ZoneEntry], canonicalByAbbreviation: [String: String]) = buildZoneIndex()
+
+    private struct ZoneEntry: Sendable {
+        let identifier: String
+        let cityName: String
+        let genericName: String
+        let abbreviations: Set<String>
+        let isCanonical: Bool
+    }
+
+    private static func buildZoneIndex() -> (entries: [ZoneEntry], canonicalByAbbreviation: [String: String]) {
+        // Sample both January and July so standard and daylight abbreviations
+        // (e.g. EST/EDT, CET/CEST, GMT/BST) match year-round, and include
+        // en_GB short names so European abbreviations work on US-locale Macs.
+        let utc = TimeZone(identifier: "UTC")!
+        let winter = CivilDay(year: 2026, month: 1, day: 15).noon(in: utc)
+        let summer = CivilDay(year: 2026, month: 7, day: 15).noon(in: utc)
+        let extraLocales = [Locale.current, Locale(identifier: "en_GB")]
+        let enUS = Locale(identifier: "en_US")
+
+        func isNamedAbbreviation(_ text: String) -> Bool {
+            !text.hasPrefix("GMT+") && !text.hasPrefix("GMT-") && !text.hasPrefix("GMT−")
+        }
+
+        // Fingerprint to map legacy aliases in TimeZone.abbreviationDictionary
+        // (e.g. "Asia/Calcutta" for IST) to their modern known identifier ("Asia/Kolkata").
+        struct ZoneKey: Hashable {
+            let genericName: String
+            let winterOffset: Int
+            let summerOffset: Int
+        }
+        func key(for zone: TimeZone) -> ZoneKey? {
+            guard let name = zone.localizedName(for: .generic, locale: enUS) else { return nil }
+            return ZoneKey(
+                genericName: name,
+                winterOffset: zone.secondsFromGMT(for: winter),
+                summerOffset: zone.secondsFromGMT(for: summer)
+            )
+        }
+
+        let knownIDs = TimeZone.knownTimeZoneIdentifiers
+        let knownSet = Set(knownIDs)
+        var modernIDByKey: [ZoneKey: String] = [:]
+        for id in knownIDs {
+            if let zone = TimeZone(identifier: id), let zoneKey = key(for: zone), modernIDByKey[zoneKey] == nil {
+                modernIDByKey[zoneKey] = id
+            }
+        }
+
+        var canonicalByAbbreviation: [String: String] = [:]
+        var dictAbbreviationsByID: [String: Set<String>] = [:]
+        for (abbr, rawID) in TimeZone.abbreviationDictionary {
+            let upper = abbr.uppercased()
+            let resolvedID: String
+            if knownSet.contains(rawID) {
+                resolvedID = rawID
+            } else if let zone = TimeZone(identifier: rawID),
+                      let zoneKey = key(for: zone),
+                      let modern = modernIDByKey[zoneKey] {
+                resolvedID = modern
+            } else {
+                continue
+            }
+            canonicalByAbbreviation[upper] = resolvedID
+            dictAbbreviationsByID[resolvedID, default: []].insert(upper)
+        }
+        let canonicalIDs = Set(canonicalByAbbreviation.values)
+
+        let entries = knownIDs.map { identifier in
+            let zone = TimeZone(identifier: identifier)
+            let generic = zone?.localizedName(for: .generic, locale: .current) ?? identifier
+            var abbreviations = dictAbbreviationsByID[identifier] ?? []
+            if let zone {
+                for sample in [winter, summer] {
+                    if let abbr = zone.abbreviation(for: sample), isNamedAbbreviation(abbr) {
+                        abbreviations.insert(abbr.uppercased())
+                    }
+                }
+                for locale in extraLocales {
+                    for style: TimeZone.NameStyle in [.shortStandard, .shortDaylightSaving] {
+                        if let name = zone.localizedName(for: style, locale: locale), isNamedAbbreviation(name) {
+                            abbreviations.insert(name.uppercased())
+                        }
+                    }
+                }
+            }
+            return ZoneEntry(
+                identifier: identifier,
+                cityName: Place.cityName(of: identifier),
+                genericName: generic,
+                abbreviations: abbreviations,
+                isCanonical: canonicalIDs.contains(identifier)
+            )
+        }
+        return (entries, canonicalByAbbreviation)
+    }
 
     override init() {
         super.init()
@@ -30,13 +129,19 @@ final class PlaceSearch: NSObject, MKLocalSearchCompleterDelegate {
         // Drop the old query's places now rather than when MapKit replies, so
         // Return can't add London after the field changes to "UTC".
         let changed = trimmed != currentQuery
-        if changed { completions = [] }
+        if changed {
+            completions = []
+            hasSearched = false
+        }
         currentQuery = trimmed
         if trimmed.isEmpty {
+            isSearching = false
+            hasSearched = false
             // Don't blank queryFragment here: that fails later with an error
             // that would land on the next query.
             completer.cancel()
         } else {
+            if changed { isSearching = true }
             // cancel() keeps the old fragment, and setting the same fragment
             // again starts no search, so clearing and retyping "London" would
             // leave Places empty. Nudge it so a new search runs.
@@ -90,11 +195,16 @@ final class PlaceSearch: NSObject, MKLocalSearchCompleterDelegate {
     /// a reply answers, so one for an earlier non-empty query still gets in.
     func accept(_ results: [MKLocalSearchCompletion]) {
         guard !currentQuery.isEmpty else { return }
+        isSearching = false
+        hasSearched = true
+        failed = false
         completions = Array(results.prefix(8))
     }
 
     func fail() {
         guard !currentQuery.isEmpty else { return }
+        isSearching = false
+        hasSearched = true
         completions = []
         failed = true
     }
@@ -114,12 +224,32 @@ final class PlaceSearch: NSObject, MKLocalSearchCompleterDelegate {
     static func zones(matching query: String) -> [Place] {
         guard query.count >= 2 else { return [] }
         let underscored = query.replacing(" ", with: "_")
-        var identifiers = TimeZone.knownTimeZoneIdentifiers.filter { identifier in
-            if identifier.localizedCaseInsensitiveContains(underscored) { return true }
-            let zone = TimeZone(identifier: identifier)
-            if zone?.localizedName(for: .generic, locale: .current)?.localizedCaseInsensitiveContains(query) == true { return true }
-            return zone?.abbreviation()?.caseInsensitiveCompare(query) == .orderedSame
+        let upper = query.uppercased()
+        let canonicalID = zoneIndexData.canonicalByAbbreviation[upper]
+
+        var matched = zoneIndexData.entries.filter { entry in
+            entry.identifier.localizedCaseInsensitiveContains(underscored)
+                || entry.genericName.localizedCaseInsensitiveContains(query)
+                || entry.abbreviations.contains(upper)
         }
+
+        // Rank canonical / exact matches ahead of alphabetical minor zones so
+        // "EST" or "Eastern" surfaces America/New_York instead of Atikokan.
+        func rank(_ entry: ZoneEntry) -> Int {
+            if entry.identifier.caseInsensitiveCompare(query) == .orderedSame { return 0 }
+            if let canonicalID, entry.identifier == canonicalID { return 1 }
+            if entry.cityName.caseInsensitiveCompare(query) == .orderedSame { return 2 }
+            if entry.abbreviations.contains(upper) { return 3 }
+            if entry.cityName.range(of: query, options: [.anchored, .caseInsensitive]) != nil { return 4 }
+            if entry.isCanonical { return 5 }
+            return 6
+        }
+        matched.sort { rank($0) < rank($1) }
+
+        var places = matched.prefix(6).map { entry in
+            Place(name: entry.cityName, detail: "\(entry.genericName) · \(entry.identifier)", timeZoneID: entry.identifier)
+        }
+
         // Offer UTC only for a prefix of its abbreviation or full name, so
         // "time" or "in" don't pin it to the top. Three letters for the full
         // name, so "co" stays a city search.
@@ -128,13 +258,11 @@ final class PlaceSearch: NSObject, MKLocalSearchCompleterDelegate {
         }
         let meansUTC = starts("UTC") || (query.count >= 3 && (starts("Coordinated Universal Time") || starts("Universal Time")))
         if meansUTC {
-            identifiers.removeAll { $0 == "UTC" }
-            identifiers.insert("UTC", at: 0)
+            places.removeAll { $0.timeZoneID == "UTC" }
+            let utcGeneric = TimeZone(identifier: "UTC")?.localizedName(for: .generic, locale: .current) ?? "UTC"
+            places.insert(Place(name: "UTC", detail: "\(utcGeneric) · UTC", timeZoneID: "UTC"), at: 0)
+            if places.count > 6 { places.removeLast() }
         }
-        return identifiers.prefix(6).map { identifier in
-            let zone = TimeZone(identifier: identifier)
-            let generic = zone?.localizedName(for: .generic, locale: .current) ?? identifier
-            return Place(name: Place.cityName(of: identifier), detail: "\(generic) · \(identifier)", timeZoneID: identifier)
-        }
+        return places
     }
 }

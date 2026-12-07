@@ -26,4 +26,34 @@ struct ZoneMatchTests {
     @Test func cityQueryUnchanged() {
         #expect(ids("tokyo") == ["Asia/Tokyo"])
     }
+
+    @Test(arguments: [
+        ("EST", "America/New_York"),
+        ("EDT", "America/New_York"),
+        ("CST", "America/Chicago"),
+        ("MDT", "America/Denver"),
+        ("MST", "America/Phoenix"),
+        ("PST", "America/Los_Angeles"),
+        ("PDT", "America/Los_Angeles"),
+        ("GMT", "GMT"),
+        ("CET", "Europe/Paris"),
+        ("JST", "Asia/Tokyo"),
+        // Foundation's knownTimeZoneIdentifiers uses the legacy Asia/Calcutta ID.
+        ("IST", "Asia/Calcutta"),
+    ])
+    func abbreviationsMatchYearRoundAndRankCanonicalFirst(_ query: String, _ expectedTop: String) {
+        let matches = ids(query)
+        #expect(matches.first == expectedTop)
+    }
+
+    @Test func sharedAndSummerAbbreviationsMatch() {
+        #expect(ids("BST").contains("Europe/London"))
+        #expect(ids("CEST").contains("Europe/Paris"))
+    }
+
+    @Test func genericNamesSurfaceMajorZones() {
+        #expect(ids("Eastern").contains("America/New_York"))
+        #expect(ids("Pacific").contains("America/Los_Angeles"))
+        #expect(ids("Central").contains("America/Chicago"))
+    }
 }

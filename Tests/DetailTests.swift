@@ -47,6 +47,10 @@ struct DetailTests {
         // Denver at 1 pm on the June solstice: high sun.
         let denverNoon = Date(timeIntervalSince1970: 1_781_982_000)  // 20 Jun 2026, 19:00 UTC
         #expect(Solar.elevation(at: denverNoon, latitude: 39.74, longitude: -104.99) > 70)
+        // Subsolar point on equinox: finite elevation near 90°, never NaN.
+        let equinoxNoon = Date(timeIntervalSince1970: 1_774_008_000)  // 20 Mar 2026, 12:00 UTC
+        let zenith = Solar.elevation(at: equinoxNoon, latitude: 0, longitude: 0)
+        #expect(!zenith.isNaN && zenith > 85 && zenith <= 90)
     }
 
     @Test func placesSavedBeforeCoordinatesStillDecode() throws {

@@ -1,22 +1,18 @@
 import SwiftUI
 
 /// Daylight-saving changes near the shown day, one line per date and jump.
+/// Stays hidden when no changes fall within the look-ahead window.
 struct ClockChangeList: View {
     let changes: [ClockChange]
-    let slots: [Date]
     let use24Hour: Bool
 
     @Environment(PlannerStore.self) private var store
-    @AppStorage(SettingsKey.lookaheadDays) private var lookaheadDays = 14
+    @State private var hoveredGroupID: ClockChangeGroup.ID?
 
     var body: some View {
         let groups = ClockChangeGroup.grouping(changes)
-        VStack(alignment: .leading, spacing: 8) {
-            if groups.isEmpty {
-                Label("No clock changes for these places from \(store.day < CivilDay(.now, in: store.referenceZone) ? "the shown day" : "today") through \(lookaheadDays) days after the shown day.", systemImage: "checkmark.circle")
-                    .font(.callout)
-                    .foregroundStyle(.secondary)
-            } else {
+        if !groups.isEmpty {
+            VStack(alignment: .leading, spacing: 6) {
                 Label(groups.count == 1 ? "1 clock change nearby" : "\(groups.count) clock changes nearby", systemImage: "exclamationmark.triangle.fill")
                     .font(.headline)
                     .foregroundStyle(.orange)
@@ -24,28 +20,52 @@ struct ClockChangeList: View {
                     row(group)
                 }
             }
+            .padding(12)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .background(Color.orange.opacity(0.08), in: .rect(cornerRadius: 8))
+            .overlay(RoundedRectangle(cornerRadius: 8).strokeBorder(Color.orange.opacity(0.4)))
         }
-        .padding(12)
-        .frame(maxWidth: .infinity, alignment: .leading)
-        .background(groups.isEmpty ? Color.clear : Color.orange.opacity(0.08), in: .rect(cornerRadius: 8))
-        .overlay(RoundedRectangle(cornerRadius: 8).strokeBorder(groups.isEmpty ? Color.secondary.opacity(0.2) : Color.orange.opacity(0.4)))
     }
 
     private func row(_ group: ClockChangeGroup) -> some View {
-        let first = group.first
-        return HStack(alignment: .firstTextBaseline, spacing: 10) {
-            Text(badge(first))
-                .font(.caption2.weight(.semibold))
-                .padding(.horizontal, 6)
-                .padding(.vertical, 2)
-                .background(badgeColor(first).opacity(0.18), in: .capsule)
-                .foregroundStyle(badgeColor(first))
-                .frame(width: 96, alignment: .leading)
+        let timing = group.timing(for: store.day, in: store.referenceZone)
+        let targetDay = group.jumpDay(in: store.referenceZone)
+        let isHovered = hoveredGroupID == group.id
+        return Button {
+            store.show(targetDay)
+        } label: {
+            HStack(alignment: .firstTextBaseline, spacing: 10) {
+                Text(badgeText(for: timing))
+                    .font(.caption2.weight(.semibold))
+                    .padding(.horizontal, 6)
+                    .padding(.vertical, 2)
+                    .background(badgeColor(for: timing).opacity(0.18), in: .capsule)
+                    .foregroundStyle(badgeColor(for: timing))
+                    .frame(width: 96, alignment: .leading)
 
-            Text(summary(group))
-                .font(.callout.weight(.medium))
+                Text(summary(group))
+                    .font(.callout.weight(.medium))
+                    .foregroundStyle(.primary)
+
+                Spacer(minLength: 0)
+
+                if targetDay != store.day {
+                    Image(systemName: "arrow.right")
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                        .opacity(isHovered ? 1 : 0.4)
+                }
+            }
+            .padding(.horizontal, 6)
+            .padding(.vertical, 4)
+            .background(isHovered ? Color.orange.opacity(0.12) : Color.clear, in: .rect(cornerRadius: 6))
+            .contentShape(.rect)
         }
-        .help(group.changes.map(detail).joined(separator: "\n"))
+        .buttonStyle(.plain)
+        .onHover { inside in
+            if inside { hoveredGroupID = group.id } else if hoveredGroupID == group.id { hoveredGroupID = nil }
+        }
+        .help(group.changes.map(detail).joined(separator: "\n") + (targetDay == store.day ? "" : "\nClick to jump to this day"))
     }
 
     /// "Sun, Nov 1 — New York, Denver: clocks go back 1 hour at 2:00 am local".
@@ -68,18 +88,19 @@ struct ClockChangeList: View {
         "\(change.placeNames.formatted()): \(Format.time(minuteOfDay: change.localMinuteBefore, use24Hour: use24Hour)) local, \(Format.utcOffset(change.offsetBefore)) → \(Format.utcOffset(change.offsetAfter))"
     }
 
-    private func badge(_ change: ClockChange) -> String {
-        guard let first = slots.first, let last = slots.last else { return "" }
-        if change.date < first { return "Before this day" }
-        if change.date < last.addingTimeInterval(3600) { return "On this day" }
-        let days = Calendar.gregorian(in: store.referenceZone).dateComponents([.day], from: first, to: change.date).day ?? 0
-        return days <= 1 ? "Next day" : "In \(days) days"
+    private func badgeText(for timing: ClockChangeGroup.Timing) -> String {
+        switch timing {
+        case .before: "Before this day"
+        case .onDay: "On this day"
+        case .upcoming(let days): days <= 1 ? "Next day" : "In \(days) days"
+        }
     }
 
-    private func badgeColor(_ change: ClockChange) -> Color {
-        guard let first = slots.first, let last = slots.last else { return .secondary }
-        if change.date < first { return .secondary }
-        if change.date < last.addingTimeInterval(3600) { return .red }
-        return .orange
+    private func badgeColor(for timing: ClockChangeGroup.Timing) -> Color {
+        switch timing {
+        case .before: .secondary
+        case .onDay: .red
+        case .upcoming: .orange
+        }
     }
 }

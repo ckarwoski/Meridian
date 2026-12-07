@@ -30,7 +30,7 @@ struct MeridianApp: App {
         // The fastest way in: one click from anywhere.
         MenuBarExtra("Meridian", systemImage: "globe.americas", isInserted: $showInMenuBar) {
             PlannerView(inMenuBar: true)
-                .frame(width: 1060, height: 620)
+                .frame(width: 980, height: 560)
                 .environment(store)
                 .task { await store.fillMissingCoordinates() }
         }
@@ -55,13 +55,13 @@ struct PlannerCommands: Commands {
     var body: some Commands {
         CommandMenu("Go") {
             Button("Previous Day") { store.shift(days: -1) }
-                .keyboardShortcut(.leftArrow, modifiers: .command)
+                .keyboardShortcut(.leftArrow, modifiers: [.command, .option])
             Button("Next Day") { store.shift(days: 1) }
-                .keyboardShortcut(.rightArrow, modifiers: .command)
+                .keyboardShortcut(.rightArrow, modifiers: [.command, .option])
             Button("Previous Week") { store.shift(days: -7) }
-                .keyboardShortcut(.leftArrow, modifiers: [.command, .shift])
+                .keyboardShortcut(.leftArrow, modifiers: [.command, .option, .shift])
             Button("Next Week") { store.shift(days: 7) }
-                .keyboardShortcut(.rightArrow, modifiers: [.command, .shift])
+                .keyboardShortcut(.rightArrow, modifiers: [.command, .option, .shift])
             Divider()
             Button("Today") { store.showToday() }
                 .keyboardShortcut("t", modifiers: .command)

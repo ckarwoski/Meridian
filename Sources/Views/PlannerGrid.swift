@@ -8,6 +8,14 @@ extension Availability {
         case .night: .indigo.opacity(0.14)
         }
     }
+
+    var title: String {
+        switch self {
+        case .working: "working hours"
+        case .shoulder: "within 2 hours of working hours"
+        case .night: "outside working hours"
+        }
+    }
 }
 
 /// One row per place, one column per hour of the shown day in the reference
@@ -19,29 +27,42 @@ struct PlannerGrid: View {
 
     @Environment(PlannerStore.self) private var store
     @State private var hovered: Int?
+    @State private var draggingID: Place.ID?
     @State private var dropTarget: Place.ID?
     @AppStorage(SettingsKey.showDaylight) private var showDaylight = true
 
     static let labelWidth: CGFloat = 220
     static let rowHeight: CGFloat = 40
 
+    private var dayEnd: Date {
+        store.day.adding(days: 1).start(in: store.referenceZone)
+    }
+
     var body: some View {
+        let ordered = store.orderedPlaces
         VStack(alignment: .leading, spacing: 4) {
             nowMarkers
-            ForEach(store.orderedPlaces) { place in
+            ForEach(ordered) { place in
                 row {
                     PlaceLabel(place: place, isReference: place.id == store.referenceID, now: now, use24Hour: use24Hour)
+                        .modifier(DraggableLabel(place: place, enabled: store.order == .manual, draggingID: $draggingID))
                 } cells: { i in
                     HourCell(place: place, slot: slots[i], isFirst: i == 0, use24Hour: use24Hour, showDaylight: showDaylight)
                 }
-                .modifier(Reorderable(place: place, enabled: store.order == .manual, dropTarget: $dropTarget))
+                .modifier(DropTargetRow(
+                    place: place,
+                    ordered: ordered,
+                    enabled: store.order == .manual,
+                    draggingID: $draggingID,
+                    dropTarget: $dropTarget
+                ))
             }
             row {
                 Text("Overlap")
                     .font(.callout.weight(.semibold))
                     .frame(maxWidth: .infinity, alignment: .leading)
             } cells: { i in
-                OverlapCell(places: store.places, slot: slots[i])
+                OverlapCell(places: store.places, slot: slots[i], referenceZone: store.referenceZone, use24Hour: use24Hour)
             }
             .padding(.top, 4)
         }
@@ -57,17 +78,25 @@ struct PlannerGrid: View {
             label().frame(width: Self.labelWidth, alignment: .leading)
             HStack(spacing: 2) {
                 ForEach(slots.indices, id: \.self) { i in
-                    cells(i)
-                        .frame(maxWidth: .infinity, minHeight: Self.rowHeight, maxHeight: Self.rowHeight)
-                        .overlay { columnHighlight(i) }
-                        .contentShape(.rect)
-                        .onHover { inside in
-                            if inside { hovered = i } else if hovered == i { hovered = nil }
-                        }
-                        .onTapGesture { toggleSelection(slots[i]) }
+                    let isSelected = store.selectedSlot == slots[i]
+                    Button { toggleSelection(slots[i]) } label: {
+                        cells(i)
+                            .frame(maxWidth: .infinity, minHeight: Self.rowHeight, maxHeight: Self.rowHeight)
+                            .overlay { columnHighlight(i) }
+                            .contentShape(.rect)
+                    }
+                    .buttonStyle(.plain)
+                    .accessibilityAddTraits(isSelected ? [.isSelected] : [])
+                    .onHover { inside in
+                        if inside { hovered = i } else if hovered == i { hovered = nil }
+                    }
                 }
             }
         }
+    }
+
+    private func isCurrentSlot(_ slot: Date) -> Bool {
+        slot <= now && now < min(slot.addingTimeInterval(3600), dayEnd)
     }
 
     private var nowMarkers: some View {
@@ -83,7 +112,7 @@ struct PlannerGrid: View {
             HStack(spacing: 2) {
                 ForEach(slots.indices, id: \.self) { i in
                     ZStack {
-                        if slots[i] <= now && now < slots[i].addingTimeInterval(3600) {
+                        if isCurrentSlot(slots[i]) {
                             Text("NOW")
                                 .font(.system(size: 9, weight: .bold))
                                 .foregroundStyle(.white)
@@ -101,7 +130,7 @@ struct PlannerGrid: View {
     @ViewBuilder
     private func columnHighlight(_ i: Int) -> some View {
         let isSelected = store.selectedSlot == slots[i]
-        let isNow = slots[i] <= now && now < slots[i].addingTimeInterval(3600)
+        let isNow = isCurrentSlot(slots[i])
         if isSelected {
             RoundedRectangle(cornerRadius: 5).strokeBorder(Color.accentColor, lineWidth: 2.5)
         } else if hovered == i {
@@ -117,13 +146,12 @@ struct PlannerGrid: View {
     }
 }
 
-/// In manual order, a row can be dragged onto another row to take its place.
-private struct Reorderable: ViewModifier {
+/// Attaches drag initiation to the place label only, so clicking hour cells
+/// in manual mode never accidentally starts a row drag.
+private struct DraggableLabel: ViewModifier {
     let place: Place
     let enabled: Bool
-    @Binding var dropTarget: Place.ID?
-
-    @Environment(PlannerStore.self) private var store
+    @Binding var draggingID: Place.ID?
 
     func body(content: Content) -> some View {
         if enabled {
@@ -134,17 +162,57 @@ private struct Reorderable: ViewModifier {
                         .padding(.horizontal, 10)
                         .padding(.vertical, 6)
                         .background(.regularMaterial, in: .rect(cornerRadius: 6))
+                        .onAppear { draggingID = place.id }
                 }
+        } else {
+            content
+        }
+    }
+}
+
+/// In manual order, dropping a dragged place onto a row moves it into that
+/// row's position, drawing the insertion indicator on the edge where it will land.
+private struct DropTargetRow: ViewModifier {
+    let place: Place
+    let ordered: [Place]
+    let enabled: Bool
+    @Binding var draggingID: Place.ID?
+    @Binding var dropTarget: Place.ID?
+
+    @Environment(PlannerStore.self) private var store
+
+    private var indicatorAlignment: Alignment? {
+        guard dropTarget == place.id, draggingID != place.id else { return nil }
+        if let draggingID,
+           let from = ordered.firstIndex(where: { $0.id == draggingID }),
+           let to = ordered.firstIndex(where: { $0.id == place.id }),
+           from < to {
+            return .bottom
+        }
+        return .top
+    }
+
+    func body(content: Content) -> some View {
+        if enabled {
+            content
                 .dropDestination(for: String.self) { items, _ in
-                    guard let moved = items.first.flatMap(UUID.init(uuidString:)) else { return false }
+                    defer {
+                        draggingID = nil
+                        dropTarget = nil
+                    }
+                    guard let moved = items.first.flatMap(UUID.init(uuidString:)),
+                          store.place(id: moved) != nil else { return false }
                     withAnimation(.snappy) { store.move(id: moved, onto: place.id) }
                     return true
                 } isTargeted: { targeted in
                     if targeted { dropTarget = place.id } else if dropTarget == place.id { dropTarget = nil }
                 }
-                .overlay(alignment: .top) {
-                    if dropTarget == place.id {
-                        Rectangle().fill(Color.accentColor).frame(height: 2).offset(y: -3)
+                .overlay(alignment: indicatorAlignment ?? .top) {
+                    if let alignment = indicatorAlignment {
+                        Rectangle()
+                            .fill(Color.accentColor)
+                            .frame(height: 2)
+                            .offset(y: alignment == .top ? -3 : 3)
                     }
                 }
         } else {
@@ -163,7 +231,7 @@ private struct HourCell: View {
     var body: some View {
         let zone = place.timeZone
         let label = Format.cellHour(slot, in: zone, use24Hour: use24Hour)
-        let isMidnight = place.localMinuteOfDay(at: slot) < 60
+        let isNewDay = Timeline.isLocalDayStart(in: zone, at: slot)
         // A jump on this cell's left edge, or on its right edge.
         let jumpBefore = Timeline.jump(in: zone, at: slot)
         let jumpAfter = Timeline.jump(in: zone, at: slot.addingTimeInterval(3600))
@@ -177,6 +245,7 @@ private struct HourCell: View {
         let availability = place.availability(at: slot)
         let daylight = showDaylight ? place.daylight(at: slot.addingTimeInterval(1800)) : nil
         let explanation = jumpExplanation(before: jumpBefore, after: jumpAfter, zone: zone)
+        let tip = tooltip(zone: zone, clocksChangeInside: clocksChangeInside, repeats: repeats && explanation == nil, daylight: daylight, explanation: explanation)
 
         RoundedRectangle(cornerRadius: 5)
             .fill(availability.fill)
@@ -189,7 +258,7 @@ private struct HourCell: View {
                             Text(minute).font(.system(size: 8))
                         }
                     }
-                    if let detail = detailLine(zone: zone, showDay: isMidnight || isFirst, showZone: showZone) {
+                    if let detail = detailLine(zone: zone, showDay: isNewDay || isFirst, showZone: showZone) {
                         // The day marks where each row's local date starts,
                         // since it may differ from the reference date.
                         Text(detail)
@@ -216,8 +285,11 @@ private struct HourCell: View {
                         .stroke(.orange, style: StrokeStyle(lineWidth: 2.5, dash: jumpBefore.isForward ? [3, 2] : []))
                         .frame(width: 2.5)
                         .offset(x: -2.25)
-                } else if isMidnight && !isFirst {
-                    Rectangle().fill(.primary.opacity(0.5)).frame(width: 1.5)
+                } else if isNewDay && !isFirst {
+                    Rectangle()
+                        .fill(.primary.opacity(0.45))
+                        .frame(width: 1.5)
+                        .offset(x: -1.75)
                 }
             }
             .overlay(alignment: .topTrailing) {
@@ -228,9 +300,9 @@ private struct HourCell: View {
                         .padding(2)
                 }
             }
-            .help(tooltip(zone: zone, clocksChangeInside: clocksChangeInside, repeats: repeats && explanation == nil, daylight: daylight, explanation: explanation))
-            .accessibilityElement()
-            .accessibilityLabel(tooltip(zone: zone, clocksChangeInside: clocksChangeInside, repeats: repeats && explanation == nil, daylight: daylight, explanation: explanation))
+            .help(tip)
+            .accessibilityElement(children: .ignore)
+            .accessibilityLabel("\(tip), \(availability.title)")
     }
 
     /// "Sun 1", "MDT", or "Sun 1 · MDT".
@@ -280,8 +352,8 @@ private struct VerticalLine: Shape {
 extension Daylight {
     var fill: Color {
         switch self {
-        case .day: .yellow
-        case .twilight: .orange.opacity(0.55)
+        case .day: .cyan.opacity(0.85)
+        case .twilight: .orange.opacity(0.65)
         case .night: .indigo.opacity(0.6)
         }
     }
@@ -298,12 +370,18 @@ extension Daylight {
 private struct OverlapCell: View {
     let places: [Place]
     let slot: Date
+    let referenceZone: TimeZone
+    let use24Hour: Bool
 
     var body: some View {
         let states = places.map { $0.availability(at: slot) }
         let working = states.filter { $0 == .working }.count
         let everyoneWorking = working == states.count
         let nobodyAsleep = !states.contains(.night)
+        let summary = everyoneWorking
+            ? "Everyone is in working hours"
+            : "\(working) of \(states.count) in working hours" + (nobodyAsleep ? "; nobody is outside the shoulder hours" : "")
+        let hourText = Format.time(slot, in: referenceZone, use24Hour: use24Hour)
 
         RoundedRectangle(cornerRadius: 5)
             .fill(everyoneWorking ? Color.green.opacity(0.75) : nobodyAsleep ? Color.yellow.opacity(0.45) : Color.clear)
@@ -317,6 +395,8 @@ private struct OverlapCell: View {
                         .foregroundStyle(nobodyAsleep ? .primary : .secondary)
                 }
             }
-            .help(everyoneWorking ? "Everyone is in working hours" : "\(working) of \(states.count) in working hours" + (nobodyAsleep ? "; nobody is outside the shoulder hours" : ""))
+            .help(summary)
+            .accessibilityElement(children: .ignore)
+            .accessibilityLabel("Overlap at \(hourText): \(summary)")
     }
 }

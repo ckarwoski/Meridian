@@ -8,6 +8,8 @@ struct SelectionSummary: View {
     let use24Hour: Bool
 
     @Environment(PlannerStore.self) private var store
+    @State private var justCopied = false
+    @State private var copyFeedbackTask: Task<Void, Never>?
 
     var body: some View {
         HStack(alignment: .center, spacing: 16) {
@@ -40,14 +42,20 @@ struct SelectionSummary: View {
                 }
             }
             Spacer()
-            Button("Copy", systemImage: "doc.on.doc", action: copy)
+            Button(justCopied ? "Copied" : "Copy", systemImage: justCopied ? "checkmark" : "doc.on.doc", action: copy)
                 .keyboardShortcut("c", modifiers: [.command, .shift])
                 .help("Copy these times as text (⇧⌘C)")
+                .contentTransition(.symbolEffect(.replace))
             Button("Clear", systemImage: "xmark") { store.selectedSlot = nil }
                 .labelStyle(.iconOnly)
                 .buttonStyle(.borderless)
                 .keyboardShortcut(.cancelAction)
         }
+        .onChange(of: slot) {
+            copyFeedbackTask?.cancel()
+            justCopied = false
+        }
+        .onDisappear { copyFeedbackTask?.cancel() }
     }
 
     /// Calendar days from the slot's date in the reference zone to its date
@@ -72,9 +80,20 @@ struct SelectionSummary: View {
         let lines = store.orderedPlaces.map { place in
             let zone = place.timeZone
             let offset = Format.utcOffset(zone.secondsFromGMT(for: slot))
-            return "\(place.name): \(Format.shortDay(slot, in: zone)), \(Format.time(slot, in: zone, use24Hour: use24Hour)) (\(offset))"
+            let time = Format.time(slot, in: zone, use24Hour: use24Hour)
+            let zoneSuffix = Timeline.wallTimeRepeats(in: zone, at: slot)
+                ? " \(Format.zoneAbbreviation(zone, at: slot))"
+                : ""
+            return "\(place.name): \(Format.shortDay(slot, in: zone)), \(time)\(zoneSuffix) (\(offset))"
         }
         NSPasteboard.general.clearContents()
         NSPasteboard.general.setString(lines.joined(separator: "\n"), forType: .string)
+        copyFeedbackTask?.cancel()
+        withAnimation(.snappy) { justCopied = true }
+        copyFeedbackTask = Task {
+            try? await Task.sleep(for: .seconds(1.5))
+            guard !Task.isCancelled else { return }
+            withAnimation(.snappy) { justCopied = false }
+        }
     }
 }

@@ -29,7 +29,7 @@ enum Solar {
         let hourAngle = radians(siderealDegrees + longitude) - rightAscension
 
         let lat = radians(latitude)
-        let sine = sin(lat) * sin(declination) + cos(lat) * cos(declination) * cos(hourAngle)
+        let sine = min(max(sin(lat) * sin(declination) + cos(lat) * cos(declination) * cos(hourAngle), -1), 1)
         return asin(sine) * 180 / .pi
     }
 

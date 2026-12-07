@@ -63,4 +63,16 @@ struct FollowTodayTests {
         store.followToday()
         #expect(store.day == CivilDay(year: 2026, month: 11, day: 12))
     }
+
+    @Test func isShowingTodayAndShowTodayUseInjectedClock() {
+        let clock = FakeLookup()
+        clock.time = lateEvening
+        let store = makeStore([denver], clock)
+        #expect(store.isShowingToday)
+        store.shift(days: 2)
+        #expect(!store.isShowingToday)
+        store.showToday()
+        #expect(store.isShowingToday)
+        #expect(store.day == CivilDay(year: 2026, month: 11, day: 11))
+    }
 }

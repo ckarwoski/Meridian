@@ -96,6 +96,23 @@ enum Timeline {
         }
     }
 
+    /// Whether the hour cell starting at `slot` begins a new local calendar
+    /// day in `timeZone` compared to the previous hour. Handles both ordinary
+    /// midnights and zones that spring forward from 00:00 to 01:00.
+    static func isLocalDayStart(in timeZone: TimeZone, at slot: Date) -> Bool {
+        CivilDay(slot, in: timeZone) != CivilDay(slot.addingTimeInterval(-3600), in: timeZone)
+    }
+
+    /// Whether any place displays a clock-change marker on the given slots.
+    static func hasClockChange(for places: [Place], slots: [Date]) -> Bool {
+        places.contains { place in
+            let zone = place.timeZone
+            return slots.contains { slot in
+                jump(in: zone, at: slot) != nil || clocksChange(in: zone, duringHourStarting: slot)
+            }
+        }
+    }
+
     /// Whether the hour cell starting at `slot` should name its zone's
     /// abbreviation, so the two copies of a repeated hour can be told
     /// apart: "1:30a MDT", "1:30a MST". True next to a jump on either edge,
@@ -191,6 +208,38 @@ struct ClockChangeGroup: Identifiable, Hashable, Sendable {
     var localMinuteBefore: Int? {
         let minutes = Set(changes.map(\.localMinuteBefore))
         return minutes.count == 1 ? minutes.first : nil
+    }
+
+    /// How a group of clock changes relates to the currently shown day.
+    enum Timing: Hashable, Sendable {
+        case before
+        case onDay
+        case upcoming(days: Int)
+    }
+
+    /// Evaluates the whole group against `shownDay` in `referenceZone`, so a
+    /// multi-zone group that starts just before midnight (e.g. New York at
+    /// 23:00 Denver time) still registers as `.onDay` when viewing Denver's
+    /// transition day.
+    func timing(for shownDay: CivilDay, in referenceZone: TimeZone) -> Timing {
+        let dayStart = shownDay.start(in: referenceZone)
+        let dayEnd = shownDay.adding(days: 1).start(in: referenceZone)
+        if changes.contains(where: { $0.date >= dayStart && $0.date < dayEnd }) {
+            return .onDay
+        }
+        if changes.allSatisfy({ $0.date < dayStart }) {
+            return .before
+        }
+        let next = changes.first { $0.date >= dayEnd } ?? first
+        let days = shownDay.days(to: CivilDay(next.date, in: referenceZone))
+        return .upcoming(days: max(days, 1))
+    }
+
+    /// The day in `referenceZone` to jump to when inspecting this group.
+    /// Prefers the reference zone's own transition if it is part of the group.
+    func jumpDay(in referenceZone: TimeZone) -> CivilDay {
+        let target = changes.first(where: \.isReference) ?? first
+        return CivilDay(target.date, in: referenceZone)
     }
 
     /// Groups changes by local date and size, keeping time order.

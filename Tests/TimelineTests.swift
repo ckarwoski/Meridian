@@ -115,4 +115,44 @@ struct TimelineTests {
         #expect(Format.offset(-(3 * 3600 + 1800)) == "−3h30")
         #expect(Format.utcOffset(19800) == "UTC+5:30")
     }
+
+    /// Viewing Los Angeles's fall-back day (Nov 1) from Oct 28 includes both
+    /// New York (which falls back at 23:00 LA time on Oct 31, before LA's Nov 1
+    /// starts) and Los Angeles (02:00 on Nov 1) in one group. The group must
+    /// still report `.onDay` and jump to Nov 1.
+    @Test func multiZoneGroupOnReferenceTransitionDayIsOnDay() throws {
+        let newYork = Place(name: "New York", detail: "", timeZoneID: "America/New_York")
+        let losAngeles = Place(name: "Los Angeles", detail: "", timeZoneID: "America/Los_Angeles")
+        let today = CivilDay(year: 2026, month: 10, day: 28)
+        let fallBack = CivilDay(year: 2026, month: 11, day: 1)
+        let range = ClockChanges.lookahead(shown: fallBack, today: today, days: 14, in: losAngeles.timeZone)
+        let changes = ClockChanges.find(places: [losAngeles, newYork], referenceZone: losAngeles.timeZone, from: range.lowerBound, to: range.upperBound)
+        let group = try #require(ClockChangeGroup.grouping(changes).first)
+
+        // Confirm New York's transition is indeed before LA's Nov 1 starts.
+        #expect(group.first.date < fallBack.start(in: losAngeles.timeZone))
+        #expect(group.timing(for: fallBack, in: losAngeles.timeZone) == .onDay)
+        #expect(group.jumpDay(in: losAngeles.timeZone) == fallBack)
+        #expect(group.timing(for: today, in: losAngeles.timeZone) == .upcoming(days: 3))
+        #expect(group.timing(for: CivilDay(year: 2026, month: 11, day: 2), in: losAngeles.timeZone) == .before)
+    }
+
+    /// Havana springs forward at midnight (00:00 → 01:00) on 8 Mar 2026.
+    /// The 01:00 slot must still count as the start of a new local day.
+    @Test func midnightSkippingZoneStartsNewDayAtOneAM() {
+        let havana = TimeZone(identifier: "America/Havana")!
+        let utc = TimeZone(identifier: "UTC")!
+        // 8 Mar 2026 04:00 UTC is 7 Mar 23:00 CST; 05:00 UTC is 8 Mar 01:00 CDT.
+        let oneAM = Calendar.gregorian(in: utc).date(from: DateComponents(year: 2026, month: 3, day: 8, hour: 5))!
+        let twoAM = oneAM.addingTimeInterval(3600)
+        #expect(Timeline.isLocalDayStart(in: havana, at: oneAM))
+        #expect(!Timeline.isLocalDayStart(in: havana, at: twoAM))
+    }
+
+    @Test func hasClockChangeDetectsTransitionDays() {
+        let plainSlots = Timeline.slots(on: CivilDay(year: 2026, month: 10, day: 28), in: chicago.timeZone)
+        let fallBackSlots = Timeline.slots(on: CivilDay(year: 2026, month: 11, day: 1), in: chicago.timeZone)
+        #expect(!Timeline.hasClockChange(for: [chicago, slough], slots: plainSlots))
+        #expect(Timeline.hasClockChange(for: [chicago, slough], slots: fallBackSlots))
+    }
 }

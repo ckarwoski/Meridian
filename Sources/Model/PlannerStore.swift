@@ -69,7 +69,7 @@ final class PlannerStore {
     var reference: Place { place(id: referenceID) ?? places[0] }
     var referenceZone: TimeZone { reference.timeZone }
     var slots: [Date] { Timeline.slots(on: day, in: referenceZone) }
-    var isShowingToday: Bool { day == CivilDay(.now, in: referenceZone) }
+    var isShowingToday: Bool { day == CivilDay(now(), in: referenceZone) }
 
     /// The rows as shown. West to east uses each zone's offset on the shown
     /// day, so the order follows daylight saving; ties keep manual order.
@@ -99,7 +99,7 @@ final class PlannerStore {
         selectedSlot = nil
     }
 
-    func showToday() { show(CivilDay(.now, in: referenceZone)) }
+    func showToday() { show(CivilDay(now(), in: referenceZone)) }
     func shift(days: Int) { show(day.adding(days: days)) }
 
     /// Moves on to the new date when the date changes, if the planner was

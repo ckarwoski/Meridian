@@ -41,4 +41,20 @@ struct PlaceSearchStateTests {
         search.fail()
         #expect(!search.failed)
     }
+
+    @Test func searchTracksInFlightAndEmptyResults() {
+        let search = PlaceSearch()
+        search.update(query: "Nowhereville")
+        #expect(search.isSearching)
+        #expect(!search.hasSearched)
+
+        search.accept([])
+        #expect(!search.isSearching)
+        #expect(search.hasSearched)
+        #expect(!search.failed)
+
+        search.update(query: "")
+        #expect(!search.isSearching)
+        #expect(!search.hasSearched)
+    }
 }
