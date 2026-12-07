@@ -7,15 +7,27 @@ struct AddPlaceView: View {
     @Environment(PlannerStore.self) private var store
     @State private var search = PlaceSearch()
     @State private var query = ""
-    @State private var highlightedIndex: Int?
-    @State private var hoveredIndex: Int?
+    @State private var highlighted: SearchItem?
+    @State private var hovered: SearchItem?
+    @State private var showEmptyMessage = false
+    @State private var emptyMessageTask: Task<Void, Never>?
     @State private var resolving: MKLocalSearchCompletion?
     @State private var resolveTask: Task<Void, Never>?
     @State private var errorMessage: String?
     @FocusState private var fieldFocused: Bool
 
+    /// Identifies a selectable row by value rather than list position, so late
+    /// MapKit completions arriving above time zones can't shift what Return adds.
+    private enum SearchItem: Hashable {
+        case completion(MKLocalSearchCompletion)
+        case zone(Place.ID)
+    }
+
     private var trimmedQuery: String { query.trimmingCharacters(in: .whitespaces) }
-    private var totalCount: Int { search.completions.count + search.zoneMatches.count }
+
+    private var items: [SearchItem] {
+        search.completions.map { .completion($0) } + search.zoneMatches.map { .zone($0.id) }
+    }
 
     var body: some View {
         VStack(alignment: .leading, spacing: 8) {
@@ -26,7 +38,10 @@ struct AddPlaceView: View {
                     // The lookup's row may be gone now, and the user has moved on.
                     cancelResolve()
                     errorMessage = nil
-                    highlightedIndex = nil
+                    highlighted = nil
+                    hovered = nil
+                    showEmptyMessage = false
+                    emptyMessageTask?.cancel()
                     search.update(query: newValue)
                 }
                 .onKeyPress(.downArrow) {
@@ -39,71 +54,104 @@ struct AddPlaceView: View {
                 }
                 .onSubmit(addSelected)
 
-            List {
-                if !search.completions.isEmpty {
-                    Section("Places") {
-                        ForEach(Array(search.completions.enumerated()), id: \.element) { idx, completion in
-                            Button { add(completion) } label: {
-                                row(
-                                    title: completion.title,
-                                    detail: completion.subtitle,
-                                    busy: resolving == completion,
-                                    highlighted: idx == highlightedIndex || idx == hoveredIndex
-                                )
+            ScrollViewReader { proxy in
+                List {
+                    if !search.completions.isEmpty {
+                        Section("Places") {
+                            ForEach(search.completions, id: \.self) { completion in
+                                let item = SearchItem.completion(completion)
+                                Button { add(completion) } label: {
+                                    row(
+                                        title: completion.title,
+                                        detail: completion.subtitle,
+                                        busy: resolving == completion,
+                                        item: item
+                                    )
+                                }
+                                .id(item)
+                                .buttonStyle(.plain)
+                                .disabled(resolving != nil)
+                                .onHover { inside in
+                                    if inside { hovered = item } else if hovered == item { hovered = nil }
+                                }
                             }
-                            .buttonStyle(.plain)
-                            .disabled(resolving != nil)
-                            .onHover { inside in
-                                if inside { hoveredIndex = idx } else if hoveredIndex == idx { hoveredIndex = nil }
+                        }
+                    }
+                    if !search.zoneMatches.isEmpty {
+                        Section("Time zones") {
+                            ForEach(search.zoneMatches) { place in
+                                let item = SearchItem.zone(place.id)
+                                Button { finish(place) } label: {
+                                    row(
+                                        title: place.name,
+                                        detail: place.detail,
+                                        busy: false,
+                                        item: item
+                                    )
+                                }
+                                .id(item)
+                                .buttonStyle(.plain)
+                                .disabled(resolving != nil)
+                                .onHover { inside in
+                                    if inside { hovered = item } else if hovered == item { hovered = nil }
+                                }
                             }
                         }
                     }
                 }
-                if !search.zoneMatches.isEmpty {
-                    Section("Time zones") {
-                        ForEach(Array(search.zoneMatches.enumerated()), id: \.element.id) { offset, place in
-                            let idx = search.completions.count + offset
-                            Button { finish(place) } label: {
-                                row(
-                                    title: place.name,
-                                    detail: place.detail,
-                                    busy: false,
-                                    highlighted: idx == highlightedIndex || idx == hoveredIndex
-                                )
-                            }
-                            .buttonStyle(.plain)
-                            .disabled(resolving != nil)
-                            .onHover { inside in
-                                if inside { hoveredIndex = idx } else if hoveredIndex == idx { hoveredIndex = nil }
-                            }
-                        }
+                .listStyle(.inset)
+                .onChange(of: query) {
+                    if let first = items.first { proxy.scrollTo(first, anchor: .top) }
+                }
+                .onChange(of: highlighted) { _, item in
+                    if let item { proxy.scrollTo(item) }
+                }
+                .onChange(of: items) { _, current in
+                    if let highlighted, !current.contains(highlighted) {
+                        self.highlighted = nil
+                    }
+                    if let hovered, !current.contains(hovered) {
+                        self.hovered = nil
                     }
                 }
-            }
-            .listStyle(.inset)
-            .overlay {
-                if trimmedQuery.isEmpty {
-                    Text("Type any city or town — it keeps its own name\neven when its time zone is named after another city.")
-                        .multilineTextAlignment(.center)
-                        .font(.callout)
-                        .foregroundStyle(.secondary)
-                        .padding()
-                } else if search.completions.isEmpty && search.zoneMatches.isEmpty {
-                    if search.isSearching {
-                        HStack(spacing: 8) {
-                            ProgressView().controlSize(.small)
-                            Text("Searching…")
+                .onChange(of: search.hasSearched) { _, hasSearched in
+                    emptyMessageTask?.cancel()
+                    if hasSearched && items.isEmpty && !search.failed {
+                        // Brief settle delay avoids flashing "No matches." on a
+                        // stale empty callback from an earlier query.
+                        emptyMessageTask = Task {
+                            try? await Task.sleep(for: .milliseconds(250))
+                            guard !Task.isCancelled else { return }
+                            showEmptyMessage = true
+                        }
+                    } else {
+                        showEmptyMessage = false
+                    }
+                }
+                .overlay {
+                    if trimmedQuery.isEmpty {
+                        Text("Type any city or town — it keeps its own name\neven when its time zone is named after another city.")
+                            .multilineTextAlignment(.center)
+                            .font(.callout)
+                            .foregroundStyle(.secondary)
+                            .padding()
+                    } else if items.isEmpty {
+                        if search.failed {
+                            Text("No matches. City search needs a network connection.")
+                                .font(.callout)
+                                .foregroundStyle(.secondary)
+                        } else if search.isSearching {
+                            HStack(spacing: 8) {
+                                ProgressView().controlSize(.small)
+                                Text("Searching…")
+                                    .font(.callout)
+                                    .foregroundStyle(.secondary)
+                            }
+                        } else if showEmptyMessage {
+                            Text("No matches.")
                                 .font(.callout)
                                 .foregroundStyle(.secondary)
                         }
-                    } else if search.failed {
-                        Text("No matches. City search needs a network connection.")
-                            .font(.callout)
-                            .foregroundStyle(.secondary)
-                    } else if search.hasSearched {
-                        Text("No matches.")
-                            .font(.callout)
-                            .foregroundStyle(.secondary)
                     }
                 }
             }
@@ -115,16 +163,16 @@ struct AddPlaceView: View {
         .padding(12)
         .frame(width: 380, height: 360)
         .onAppear { fieldFocused = true }
-        .onDisappear(perform: cancelResolve)
-        .onChange(of: totalCount) { _, count in
-            if let current = highlightedIndex, current >= count {
-                highlightedIndex = count > 0 ? count - 1 : nil
-            }
+        .onDisappear {
+            emptyMessageTask?.cancel()
+            cancelResolve()
         }
     }
 
-    private func row(title: String, detail: String, busy: Bool, highlighted: Bool) -> some View {
-        HStack {
+    private func row(title: String, detail: String, busy: Bool, item: SearchItem) -> some View {
+        let isHighlighted = highlighted == item
+        let isHovered = hovered == item && !isHighlighted
+        return HStack {
             VStack(alignment: .leading, spacing: 1) {
                 Text(title)
                 if !detail.isEmpty {
@@ -136,29 +184,39 @@ struct AddPlaceView: View {
         }
         .padding(.horizontal, 6)
         .padding(.vertical, 3)
-        .background(highlighted ? Color.accentColor.opacity(0.14) : Color.clear, in: .rect(cornerRadius: 5))
+        .background(
+            isHighlighted ? Color.accentColor.opacity(0.18) : isHovered ? Color.primary.opacity(0.06) : Color.clear,
+            in: .rect(cornerRadius: 5)
+        )
         .contentShape(.rect)
     }
 
     private func moveHighlight(by delta: Int) {
-        guard totalCount > 0 else {
-            highlightedIndex = nil
+        let currentItems = items
+        guard !currentItems.isEmpty else {
+            highlighted = nil
             return
         }
-        if let current = highlightedIndex {
-            highlightedIndex = (current + delta + totalCount) % totalCount
+        hovered = nil
+        if let current = highlighted, let index = currentItems.firstIndex(of: current) {
+            highlighted = currentItems[(index + delta + currentItems.count) % currentItems.count]
         } else {
-            highlightedIndex = delta > 0 ? 0 : totalCount - 1
+            highlighted = delta > 0 ? currentItems.first : currentItems.last
         }
     }
 
     private func addSelected() {
-        guard resolving == nil, totalCount > 0 else { return }
-        let index = min(highlightedIndex ?? 0, totalCount - 1)
-        if index < search.completions.count {
-            add(search.completions[index])
-        } else {
-            finish(search.zoneMatches[index - search.completions.count])
+        guard resolving == nil else { return }
+        let target = highlighted.flatMap { items.contains($0) ? $0 : nil } ?? items.first
+        switch target {
+        case .completion(let completion):
+            add(completion)
+        case .zone(let id):
+            if let place = search.zoneMatches.first(where: { $0.id == id }) {
+                finish(place)
+            }
+        case nil:
+            break
         }
     }
 

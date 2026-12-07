@@ -142,7 +142,14 @@ private struct PlaceEditor: View {
         let minutes = end > start ? end - start : (1440 - start) + end
         let hours = minutes / 60
         let rest = minutes % 60
-        let span = rest == 0 ? (hours == 1 ? "1 hour" : "\(hours) hours") : "\(hours)h \(rest)m"
+        let span: String
+        if hours == 0 {
+            span = "\(rest) minutes"
+        } else if rest == 0 {
+            span = hours == 1 ? "1 hour" : "\(hours) hours"
+        } else {
+            span = "\(hours)h \(rest)m"
+        }
         return end < start ? "\(span) · overnight shift" : span
     }
 

@@ -66,6 +66,14 @@ struct PlannerGrid: View {
             }
             .padding(.top, 4)
         }
+        .onChange(of: store.order) {
+            draggingID = nil
+            dropTarget = nil
+        }
+        .onDisappear {
+            draggingID = nil
+            dropTarget = nil
+        }
     }
 
     /// A row with a fixed-width label and a cell per slot. Every row uses
@@ -236,12 +244,9 @@ private struct HourCell: View {
         let jumpBefore = Timeline.jump(in: zone, at: slot)
         let jumpAfter = Timeline.jump(in: zone, at: slot.addingTimeInterval(3600))
         let clocksChangeInside = Timeline.clocksChange(in: zone, duringHourStarting: slot)
-        // Cells next to or around a change, or whose wall time happens
-        // twice, are labelled with their zone's abbreviation, so a repeated
-        // hour reads "1a MDT", "1a MST" (or "1:30a MDT", "1:30a MST" when
-        // the change falls mid-column).
-        let showZone = Timeline.cellNeedsZone(in: zone, slot: slot)
         let repeats = Timeline.wallTimeRepeats(in: zone, at: slot)
+        // Same condition as Timeline.cellNeedsZone, reusing the checks above.
+        let showZone = jumpBefore != nil || jumpAfter != nil || clocksChangeInside || repeats
         let availability = place.availability(at: slot)
         let daylight = showDaylight ? place.daylight(at: slot.addingTimeInterval(1800)) : nil
         let explanation = jumpExplanation(before: jumpBefore, after: jumpAfter, zone: zone)

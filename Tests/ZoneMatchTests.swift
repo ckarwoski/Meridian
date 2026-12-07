@@ -23,6 +23,10 @@ struct ZoneMatchTests {
         #expect(ids(query).count(where: { $0 == "UTC" }) == 1)
     }
 
+    @Test func utcDoesNotPullInUnrelatedGMTZones() {
+        #expect(ids("UTC") == ["UTC"])
+    }
+
     @Test func cityQueryUnchanged() {
         #expect(ids("tokyo") == ["Asia/Tokyo"])
     }

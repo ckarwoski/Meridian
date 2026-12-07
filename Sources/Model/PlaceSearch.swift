@@ -59,10 +59,10 @@ final class PlaceSearch: NSObject, MKLocalSearchCompleterDelegate {
 
         let knownIDs = TimeZone.knownTimeZoneIdentifiers
         let knownSet = Set(knownIDs)
-        var modernIDByKey: [ZoneKey: String] = [:]
+        var knownIDsByKey: [ZoneKey: [String]] = [:]
         for id in knownIDs {
-            if let zone = TimeZone(identifier: id), let zoneKey = key(for: zone), modernIDByKey[zoneKey] == nil {
-                modernIDByKey[zoneKey] = id
+            if let zone = TimeZone(identifier: id), let zoneKey = key(for: zone) {
+                knownIDsByKey[zoneKey, default: []].append(id)
             }
         }
 
@@ -73,9 +73,12 @@ final class PlaceSearch: NSObject, MKLocalSearchCompleterDelegate {
             let resolvedID: String
             if knownSet.contains(rawID) {
                 resolvedID = rawID
-            } else if let zone = TimeZone(identifier: rawID),
+            } else if rawID.contains("/"),
+                      let zone = TimeZone(identifier: rawID),
                       let zoneKey = key(for: zone),
-                      let modern = modernIDByKey[zoneKey] {
+                      let modern = knownIDsByKey[zoneKey]?.first {
+                // Only map Continent/City legacy aliases (e.g. IST → Asia/Kolkata → Asia/Calcutta),
+                // never bare UTC/GMT identifiers which would match unrelated GMT zones like Africa/Abidjan.
                 resolvedID = modern
             } else {
                 continue
