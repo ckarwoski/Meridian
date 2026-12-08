@@ -277,8 +277,8 @@ private struct HourCell: View {
                 .padding(.bottom, daylight == nil ? 0 : 2)
             }
             .overlay(alignment: .bottom) {
-                if let daylight {
-                    daylight.fill.frame(height: 3)
+                if daylight != nil {
+                    DaylightStrip(place: place, slot: slot).frame(height: 3)
                 }
             }
             .clipShape(.rect(cornerRadius: 5))
@@ -355,11 +355,22 @@ private struct VerticalLine: Shape {
 }
 
 extension Daylight {
-    var fill: Color {
-        switch self {
-        case .day: .cyan.opacity(0.85)
-        case .twilight: .orange.opacity(0.65)
-        case .night: .indigo.opacity(0.6)
+    /// Sky blue, a little lighter in Dark Mode. Kept clear of the green and
+    /// yellow availability fills and of orange, which marks clock changes.
+    static let color = Color(nsColor: NSColor(name: nil) { appearance in
+        appearance.bestMatch(from: [.aqua, .darkAqua]) == .darkAqua
+            ? NSColor(srgbRed: 0x6B / 255, green: 0xBA / 255, blue: 0xF5 / 255, alpha: 1)
+            : NSColor(srgbRed: 0x58 / 255, green: 0xA6 / 255, blue: 0xE8 / 255, alpha: 1)
+    })
+
+    /// How strongly to draw daylight for a sun this high: none in the dark,
+    /// about half through twilight, full once the sun is a little way up.
+    static func strength(sunElevation degrees: Double) -> Double {
+        switch degrees {
+        case ..<(-8): 0
+        case ..<(-3.5): (degrees + 8) / 4.5 * 0.45
+        case ..<2: 0.45 + (degrees + 3.5) / 5.5 * 0.55
+        default: 1
         }
     }
 
@@ -368,6 +379,25 @@ extension Daylight {
         case .day: "daylight"
         case .twilight: "twilight"
         case .night: "dark"
+        }
+    }
+}
+
+/// A band along the bottom of an hour that follows the sun through that
+/// hour, so sunrise and sunset land at their actual minute.
+private struct DaylightStrip: View {
+    let place: Place
+    let slot: Date
+
+    var body: some View {
+        if let latitude = place.latitude, let longitude = place.longitude {
+            let samples = 8
+            let stops = (0...samples).map { i in
+                let at = slot.addingTimeInterval(3600 * Double(i) / Double(samples))
+                let strength = Daylight.strength(sunElevation: Solar.elevation(at: at, latitude: latitude, longitude: longitude))
+                return Gradient.Stop(color: Daylight.color.opacity(strength), location: Double(i) / Double(samples))
+            }
+            LinearGradient(stops: stops, startPoint: .leading, endPoint: .trailing)
         }
     }
 }

@@ -142,13 +142,9 @@ private struct Legend: View {
                 }
                 if showDaylight {
                     HStack(spacing: 4) {
-                        HStack(spacing: 0) {
-                            Daylight.night.fill
-                            Daylight.twilight.fill
-                            Daylight.day.fill
-                        }
-                        .frame(width: 18, height: 3)
-                        Text("Dark · twilight · daylight")
+                        LinearGradient(colors: [Daylight.color.opacity(0), Daylight.color, Daylight.color], startPoint: .leading, endPoint: .trailing)
+                            .frame(width: 18, height: 3)
+                        Text("Daylight")
                     }
                 }
             }
