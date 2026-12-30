@@ -20,17 +20,19 @@ struct MeridianApp: App {
     var body: some Scene {
         Window("Meridian", id: PlannerView.windowID) {
             PlannerView()
-                .frame(minWidth: 900, minHeight: 420)
+                .frame(minWidth: 900, maxWidth: .infinity)
                 .environment(store)
                 .task { await store.fillMissingCoordinates() }
         }
-        .defaultSize(width: 1180, height: 640)
+        // The width is the user's; the height always fits the content.
+        .windowResizability(.contentSize)
+        .defaultSize(width: 1180, height: 420)
         .commands { PlannerCommands(store: store) }
 
         // The fastest way in: one click from anywhere.
         MenuBarExtra("Meridian", systemImage: "globe.americas", isInserted: $showInMenuBar) {
             PlannerView(inMenuBar: true)
-                .frame(width: 980, height: 560)
+                .frame(width: 980)
                 .environment(store)
                 .task { await store.fillMissingCoordinates() }
         }

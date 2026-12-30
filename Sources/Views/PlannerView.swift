@@ -12,6 +12,7 @@ struct PlannerView: View {
     @AppStorage(SettingsKey.use24Hour) private var use24Hour = Format.localePrefers24Hour
     @AppStorage(SettingsKey.lookaheadDays) private var lookaheadDays = 14
     @State private var isAdding = false
+    @State private var maxScrollHeight = Self.scrollHeightLimit()
 
     var body: some View {
         TimelineView(.everyMinute) { context in
@@ -34,6 +35,11 @@ struct PlannerView: View {
                     }
                     .padding(16)
                 }
+                .scrollBounceBehavior(.basedOnSize)
+                // As tall as its content, so the window (or menu bar panel)
+                // is too; it scrolls only when the screen is too short.
+                .frame(maxHeight: maxScrollHeight)
+                .fixedSize(horizontal: false, vertical: true)
                 if let slot = store.selectedSlot {
                     Divider()
                     SelectionSummary(slot: slot, use24Hour: use24Hour)
@@ -46,6 +52,30 @@ struct PlannerView: View {
             .onChange(of: CivilDay(now, in: store.referenceZone), initial: true) { store.followToday() }
         }
         .background(.background)
+        .onReceive(NotificationCenter.default.publisher(for: NSApplication.didChangeScreenParametersNotification)) { _ in
+            maxScrollHeight = Self.scrollHeightLimit()
+        }
+        .onReceive(NotificationCenter.default.publisher(for: NSWindow.didResizeNotification)) { note in
+            guard !inMenuBar, let window = note.object as? NSWindow,
+                  window.identifier?.rawValue == Self.windowID else { return }
+            Self.keepBottomOnScreen(window)
+        }
+    }
+
+    /// The window grows downwards with its content. Moves it up if that took
+    /// its bottom edge off the screen, where the selection summary would be.
+    private static func keepBottomOnScreen(_ window: NSWindow) {
+        guard !window.inLiveResize, let visible = window.screen?.visibleFrame,
+              window.frame.minY < visible.minY else { return }
+        window.setFrameOrigin(NSPoint(x: window.frame.minX, y: visible.minY))
+    }
+
+    /// The tallest the scrolling part can be with the title bar, header and
+    /// selection summary still on screen. Uses the shortest display, so the
+    /// window fits whichever one it is moved to.
+    private static func scrollHeightLimit() -> CGFloat {
+        let shortest = NSScreen.screens.map(\.visibleFrame.height).min() ?? 800
+        return max(shortest - 200, 200)
     }
 
     /// Changes from today (or the shown day, if earlier) through the last
