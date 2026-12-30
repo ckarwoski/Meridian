@@ -55,8 +55,10 @@ targets:
         INFOPLIST_KEY_NSHumanReadableCopyright: ""
         PRODUCT_BUNDLE_IDENTIFIER: com.moondustries.Meridian
         ENABLE_HARDENED_RUNTIME: YES
-        CURRENT_PROJECT_VERSION: 1
-        MARKETING_VERSION: 1.0
+        CURRENT_PROJECT_VERSION: 2
+        # Date-Ver (https://date-ver.com): the UTC release date, YYYY.MM.DD.
+        # Always this dotted form; it is also what Apple expects here.
+        MARKETING_VERSION: "2026.12.30"
     # City search goes through MapKit's place search, which needs outbound
     # network access from inside the sandbox.
     entitlements:

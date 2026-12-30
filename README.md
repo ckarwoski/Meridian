@@ -10,6 +10,9 @@ Get `Meridian-<version>.zip` from [Releases](https://github.com/ckarwoski/Meridi
 unzip it and move `Meridian.app` to Applications. It's signed and notarized, and needs macOS 26
 or later.
 
+Versions are release dates in UTC (`YYYY.MM.DD`), following [Date-Ver](https://date-ver.com).
+The first release, 1.0, came before the switch.
+
 ## Using it
 
 - **Add places:** Add Place (⌘N) searches cities through Apple Maps, or time zones by name or
